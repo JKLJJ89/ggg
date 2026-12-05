@@ -1,17 +1,68 @@
-name: Build IPA
+name: Fast IPA
 on: [push, workflow_dispatch]
 jobs:
-  build:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: npm install && npx cap add ios && npx cap sync ios
-      - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO clean build
-      - run: mkdir -p Payload && cp -r build/Build/Products/Release-iphoneos/App.app Payload/ && zip -r MyApp.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MyApp-IPA
-          path: MyApp.ipa
+build:
+runs-on: macos-latest
+steps:
+- uses: actions/checkout@v4
+- name: Generate Xcode project
+run: |
+mkdir -p App/Sources
+cat << 'EOF' > App/Sources/App.swift
+import UIKit
+import WebKit
+
+      @main
+      class AppDelegate: UIResponder, UIApplicationDelegate {
+          var window: UIWindow?
+          func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+              let vc = UIViewController()
+              let webView = WKWebView(frame: UIScreen.main.bounds)
+              webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+              if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
+                  webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+              }
+              vc.view = webView
+              window = UIWindow(frame: UIScreen.main.bounds)
+              window?.rootViewController = vc
+              window?.makeKeyAndVisible()
+              return true
+          }
+      }
+      EOF
+
+      cat << 'EOF' > App/project.yml
+      name: MyApp
+      options:
+        bundleIdPrefix: com.example
+      targets:
+        MyApp:
+          type: application
+          platform: iOS
+          deploymentTarget: "15.0"
+          sources: [Sources]
+          resources: [../www]
+          settings:
+            base:
+              PRODUCT_BUNDLE_IDENTIFIER: com.example.myapp
+              INFOPLIST_KEY_UIApplicationSceneManifest_Generation: false
+              INFOPLIST_KEY_UILaunchScreen_Generation: true
+              CODE_SIGN_IDENTITY: ""
+              CODE_SIGNING_REQUIRED: NO
+              CODE_SIGNING_ALLOWED: NO
+      EOF
+
+      brew install xcodegen
+      cd App && xcodegen generate
+
+  - name: Build IPA
+    run: |
+      xcodebuild -project App/MyApp.xcodeproj -scheme MyApp -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO clean build
+      mkdir -p Payload
+      cp -r build/Build/Products/Release-iphoneos/MyApp.app Payload/
+      zip -r MyApp.ipa Payload
+
+  - uses: actions/upload-artifact@v4
+    with:
+      name: MyApp-IPA
+      path: MyApp.ipa
